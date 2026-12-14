@@ -2536,9 +2536,9 @@ class SettingsRandomizer:
         # "min_bytes_before_external_group_by": lambda: random.choice(
         #     [0, 1, 1024 * 1024, 16 * 1024 * 1024]
         # ),
-        "use_datalake_metadata_statistics": lambda: random.random() < 0.3,
+        "use_datalake_metadata_statistics": lambda: random.random() > 0.3,
         # The theta-sketch NDV of `metadata.json` for the estimates above; join order and estimates only
-        "use_iceberg_table_statistics_ndv": lambda: random.random() < 0.3,
+        "use_iceberg_table_statistics_ndv": lambda: random.random() > 0.3,
         # Skipping Iceberg files and row groups by JOIN runtime filters, and delta-kernel-rs file
         # skipping: both only skip data, so a changed answer is a wrong-results bug.
         "use_join_runtime_filters_for_iceberg_pruning": lambda: random.random() > 0.05,
@@ -2593,6 +2593,9 @@ class SettingsRandomizer:
         # Compress gzip output on one thread or on several (0 is the number of CPU cores).
         "max_generic_compression_threads": lambda: random.choice([0, 1, 2, 4]),
         "async_insert_use_deduplication_cache": lambda: random.random() > 0.2,
+        # Read the data files of an `ORDER BY ... LIMIT` over Iceberg in the order of their manifest bounds and skip
+        # those that cannot hold a row of the result: it only skips data, so a changed answer is a wrong-results bug.
+        "use_iceberg_top_k_file_pruning": lambda: random.random() > 0.2,
     }
 
     # A MemorySanitizer build has no query profiler and throws `NOT_IMPLEMENTED` on a non-zero period.
@@ -2948,6 +2951,8 @@ class MergeTreeSettingsRandomizer:
         # Start a new compressed block at substream boundaries of `Compact` parts, or not (the old layout).
         "compress_per_substream_in_compact_parts": lambda: random.randint(0, 1),
         "persist_ttl_merge_times": lambda: random.randint(0, 1),
+        # Only chooses when a merge for a `GROUP BY` rule of the `TTL` is started; `OPTIMIZE` bypasses it.
+        "ttl_group_by_only_fully_expired_parts": lambda: random.random() < 0.3,
         # `min_bytes_for_full_part_storage_on_object_storage` is not randomized: once set, it overrides the
         # `min_bytes_for_full_part_storage` that tests pin, and the randomized general threshold applies to object storage too.
         # 0 disables the setting. A non-zero value also makes `OPTIMIZE ... FINAL` and
