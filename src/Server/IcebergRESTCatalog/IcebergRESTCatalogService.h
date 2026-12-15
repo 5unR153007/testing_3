@@ -67,7 +67,9 @@ private:
         [[nodiscard]] const String & tableFromURL() const;
     };
 
-    [[nodiscard]] IcebergRESTResponse handleExternalRequestImpl(const IcebergRESTRequest & request, const Context & user_context) const;
+    /// Sets `operation` when the request matches a route.
+    [[nodiscard]] IcebergRESTResponse handleExternalRequestImpl(
+        const IcebergRESTRequest & request, const Context & user_context, std::optional<IcebergRESTOperation> & operation) const;
 
     /// Config.
     [[nodiscard]] IcebergRESTResponse handleGetConfig(const Poco::URI & uri) const;
