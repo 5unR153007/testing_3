@@ -90,8 +90,10 @@ GET   $SA/plans/{planId}
 PATCH $SA/plans/{planId}/status                          {"command":"approve"}
 
 # 4. Optional. 202. Poll the benchmark until completed. ephemeral needs create-service and manage-backups.
+#    The plain list shows the plan's runs, if you lose a benchmarkId.
 POST  $SA/plans/{planId}/benchmarks                      {"target":"source"|"ephemeral"}
 GET   $SA/plans/{planId}/benchmarks/{benchmarkId}
+GET   $SA/plans/{planId}/benchmarks
 
 # 5. Full table rebuild (cutover) only. Poll until the promotion is completed.
 POST  $SA/plans/{planId}/promotion                       {}
@@ -108,7 +110,8 @@ PATCH $SA/plans/{planId}/finalization/status             {"command":"materialize
 PATCH $SA/plans/{planId}/finalization/status             {"command":"cleanup","expectedSql":"<cleanupSql>"}
 ```
 
-If you lose track of a plan ID, `GET $SA/plans` lists the service's plans, newest first.
+If you lose track of a plan ID, `GET $SA/plans` lists the service's plans, newest first. It pages with `cursor` and `limit`, the same way as the recommendations list.
+See [List Schema Advisor plans](/products/cloud/api-reference/schema-advisor/schema-advisor-list-plans) in the reference.
 
 ## Set your variables {#set-your-variables}
 
@@ -155,6 +158,7 @@ curl -sS -X POST --user "$KEY_ID:$KEY_SECRET" \
 
 If a recommendation isn't useful, you can dismiss it by sending `{"command":"dismiss"}` to `PATCH .../recommendations/{recommendationId}/status`.
 It disappears from the list, but you can still fetch it by ID, and it shows `status` `dismissed`.
+See [Get a table recommendation](/products/cloud/api-reference/schema-advisor/schema-advisor-get-table-recommendation) and [Update a table recommendation status](/products/cloud/api-reference/schema-advisor/schema-advisor-recommendation-status-update) in the reference.
 
 ### From a prompt {#from-a-prompt}
 
@@ -184,7 +188,7 @@ while true; do
   STATUS=$(printf '%s' "$BODY" | jq -r '.result.status // empty')
   echo "${STATUS:-NO_STATUS}"
   case "$STATUS" in
-    ready|plan_waiting_for_approval|plan_failed) break ;;
+    ready|plan_waiting_for_approval|plan_failed|cancelled|dismissed) break ;;
   esac
   sleep 5
 done
@@ -198,6 +202,8 @@ printf '%s' "$BODY" | jq '.result | {status, title, errorMessage, errorCode, unr
 | `ready` | The plan has no blocking issues. Run impact analysis, or skip ahead to deploying. |
 | `plan_waiting_for_approval` | The review found issues it couldn't resolve. Read `unresolvedIssues`, then approve or dismiss the plan. |
 | `plan_failed` | Something went wrong. Check `errorMessage` and `errorCode`, then start a new plan. |
+| `cancelled` | Plan generation was cancelled. Start a new plan. |
+| `dismissed` | Someone dismissed the plan, for example in the console. Start a new plan if you still want the change. |
 
 If the loop prints `NO_STATUS`, the response was an error rather than a plan. Print the whole body to see `error`, and `issues` if a field was invalid.
 
@@ -273,7 +279,9 @@ If the run `failed`, `errorMessage` explains why. You can start a new run after 
 
 To stop a benchmark that's still running, send `{"command":"cancel"}` to `PATCH .../benchmarks/{benchmarkId}/status`. It can take a moment for the status to change to `cancelled`.
 
-See [Benchmark a Schema Advisor plan](/products/cloud/api-reference/schema-advisor/schema-advisor-start-benchmark) in the reference.
+`GET .../plans/{planId}/benchmarks` lists a plan's benchmark runs, paged with `cursor` and `limit` like the other lists. It's useful if you lose a `benchmarkId`, or want to check earlier runs before starting a new one after a failure or a cancellation.
+
+See [Benchmark a Schema Advisor plan](/products/cloud/api-reference/schema-advisor/schema-advisor-start-benchmark), [List Schema Advisor benchmarks](/products/cloud/api-reference/schema-advisor/schema-advisor-list-benchmarks), and [Update Schema Advisor benchmark status](/products/cloud/api-reference/schema-advisor/schema-advisor-update-benchmark-status) in the reference.
 
 ## Deploy the change {#deploy-the-change}
 
@@ -307,13 +315,13 @@ curl -sS -X POST --user "$KEY_ID:$KEY_SECRET" \
   -d '{"candidate":"auto","verification":"rowCount"}'
 ```
 
-A `202` means the copy has started. Poll `GET $SA/plans/$PLAN_ID/promotion` until `status` is `completed`, `failed`, or `cancelled`.
+A `202` means the copy has started, and a `200` means a promotion is already running for this plan. Either way, poll `GET $SA/plans/$PLAN_ID/promotion` until `status` is `completed`, `failed`, or `cancelled`.
 When it's `completed`, the new table has all of your data and `verification.result` is `matched`. Your live table still hasn't changed at this point.
 
 To stop a promotion that's still running, send `{"command":"cancel"}` to `PATCH .../promotion/status`.
 The new table is kept, so you can start the promotion again later, or dismiss the plan to drop it.
 
-See [Promote a Schema Advisor plan](/products/cloud/api-reference/schema-advisor/schema-advisor-start-promotion) in the reference.
+See [Promote a Schema Advisor plan](/products/cloud/api-reference/schema-advisor/schema-advisor-start-promotion), [Get a Schema Advisor promotion](/products/cloud/api-reference/schema-advisor/schema-advisor-get-promotion), and [Update Schema Advisor promotion status](/products/cloud/api-reference/schema-advisor/schema-advisor-promotion-status-update) in the reference.
 
 ### Apply the change {#apply-the-sql}
 
@@ -350,8 +358,30 @@ To build it for the rows you already have, run the materialize command after `ap
 `materializeSql` holds one `MATERIALIZE INDEX` or `MATERIALIZE PROJECTION` statement for each index or projection the plan adds.
 Send it as `expectedSql` with `command` set to `materialize`, the same way you did for apply.
 
+```shell
+FINAL=$(curl -sS --user "$KEY_ID:$KEY_SECRET" "$SA/plans/$PLAN_ID/finalization")
+MATERIALIZE_SQL=$(printf '%s' "$FINAL" | jq -r '.result.materializeSql')
+
+curl -sS -X PATCH --user "$KEY_ID:$KEY_SECRET" \
+  -H "Content-Type: application/json" \
+  "$SA/plans/$PLAN_ID/finalization/status" \
+  -d "$(jq -n --arg sql "$MATERIALIZE_SQL" '{command:"materialize", expectedSql:$sql}')"
+```
+
 The call returns as soon as ClickHouse has queued the work. To follow progress, fetch the finalization and check `materialization.status`, which moves through `not_started`, `running`, and then `complete` or `failed`.
 If it fails, `materialization.error` has the most recent reason.
+
+```shell
+while true; do
+  BODY=$(curl -sS --user "$KEY_ID:$KEY_SECRET" "$SA/plans/$PLAN_ID/finalization")
+  STATUS=$(printf '%s' "$BODY" | jq -r '.result.materialization.status // empty')
+  echo "${STATUS:-NO_STATUS}"
+  case "$STATUS" in
+    complete|failed) break ;;
+  esac
+  sleep 5
+done
+```
 
 ## Clean up {#clean-up}
 
@@ -402,4 +432,5 @@ curl -fsSL https://clickhouse.com/docs/products/cloud/features/ai-ml/schema-advi
 - [ClickHouse Cloud API](/cloud/manage/api/api-overview)
 - [Managing API keys](/cloud/manage/openapi)
 - [Schema Advisor API reference](/products/cloud/api-reference/schema-advisor/schema-advisor-list-plans)
+- [Query Advisor API reference](/products/cloud/api-reference/query-advisor/query-advisor-list-recommendations), for per-query recommendations
 - [`EXCHANGE`](/sql-reference/statements/exchange)
