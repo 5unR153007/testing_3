@@ -52,6 +52,8 @@ SET query_plan_optimize_join_order_algorithm = 'dpsub,greedy';
 -- `cascades_aggregation_pushdown` explicitly, which would make case 1b measure nothing.
 SET cascades_aggregation_pushdown = DEFAULT;
 SET param__internal_cascades_cluster_node_count = 4;
+-- The expected plans depend on the cost model, so the test sets its values.
+SET param__internal_cascades_cost_config = '{"row_cost":1,"network_weight":1,"hash_table_build_factor":2,"filter_column_read_weight":0,"exchange_fixed_overhead":3000,"task_start_overhead":0}';
 SET param__internal_join_table_stat_hints = '{"t_push_facts": {"cardinality": 100000000, "avg_row_bytes": 12, "distinct_keys": {"key": 100}}, "t_push_dims": {"cardinality": 1000, "avg_row_bytes": 20, "distinct_keys": {"key": 1000}}}';
 
 SELECT '-- 1. huge left side, few distinct keys: partial aggregation is pushed below the LEFT JOIN';
