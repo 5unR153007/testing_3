@@ -78,8 +78,10 @@ Here's the whole sequence at a glance. `$SA` stands for `https://api.clickhouse.
 
 ```plaintext
 # 1. Start. 202. Save result.planId.
-POST  $SA/plans                                          {"prompt","table","database"}
+#    To start from a recommendation, list them first. tableName is optional.
+GET   $SA/recommendations[?tableName=<table>]
 POST  $SA/recommendations/{recommendationId}/plans
+POST  $SA/plans                                          {"prompt","table","database"}
 
 # 2. Poll until ready, plan_waiting_for_approval, or plan_failed.
 GET   $SA/plans/{planId}
@@ -127,14 +129,23 @@ You can start from one of Schema Advisor's recommendations, or describe the chan
 
 ### From a recommendation {#from-a-recommendation}
 
-To see the active recommendations for a table, pass its name in `tableName`. Leave it out to see recommendations for every table.
+You don't need to know which table to look at first. To see every active recommendation on the service, call the list without any parameters:
+
+```shell
+curl -sS --user "$KEY_ID:$KEY_SECRET" \
+  "$SA/recommendations"
+```
+
+The list comes back in pages of up to 100. If the response has a `nextCursor`, pass it as `cursor` to get the next page.
+
+To narrow the list to one table, pass its exact name in `tableName`:
 
 ```shell
 curl -sS --user "$KEY_ID:$KEY_SECRET" \
   "$SA/recommendations?tableName=sales_analysis"
 ```
 
-Each recommendation includes an `id`, a `kind` (such as `change_pk`), a `message` explaining it, and the `queries` it's based on.
+Each recommendation includes an `id`, the `tableName` it applies to, a `kind` (such as `change_pk`), a `message` explaining it, and the `queries` it's based on.
 When you find one you want to act on, generate a plan from it:
 
 ```shell
