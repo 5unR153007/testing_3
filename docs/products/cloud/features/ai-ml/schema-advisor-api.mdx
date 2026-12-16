@@ -12,7 +12,7 @@ import { PrivatePreviewBadge } from '/snippets/components/PrivatePreviewBadge/Pr
 <PrivatePreviewBadge />
 
 Everything you can do with [Schema Advisor](/products/cloud/features/ai-ml/schema-advisor) in the Cloud console, you can also do through the Cloud API.
-This guide walks you through the calls in the order of the [Schema Advisor flow](#how-a-change-moves).
+This guide walks you through the calls in the order of the [Schema Advisor flow](#how-to-make-a-schema-change).
 The workflow never moves on by itself, so nothing touches your production table until you explicitly call `apply`.
 
 If you're new to Schema Advisor, we recommend reading the [console guide](/products/cloud/features/ai-ml/schema-advisor) first to understand what each step does. This page focuses on how to drive those steps from a script or an agent.
@@ -24,32 +24,26 @@ Keep in mind that `apply` changes your production table.
 
 ## Before you start {#before-you-start}
 
-First, make sure your organization has [requested access](/products/cloud/features/ai-ml/schema-advisor#request-access) to Schema Advisor. The endpoints won't work until access is turned on.
+You need:
 
-Next, create an [API key](/cloud/manage/openapi) in the same organization as the service you want to change. The key needs these permissions:
+- **Access to Schema Advisor.** Your organization must have [requested access](/products/cloud/features/ai-ml/schema-advisor#request-access). The endpoints won't work until access is turned on.
+- **AI features turned on for your organization.** Schema Advisor is an AI feature, so the endpoints return `403` if AI features are turned off.
+- **An [API key](/cloud/manage/openapi) in the same organization as the service you want to change**, with the permissions in the table below. The Organization Admin and Service Admin roles have both by default while Service reader can only view.
+- **Two more permissions if you want to run [impact analysis](#run-impact-analysis) on an `ephemeral` service:** `control-plane:organization:create-service` and `control-plane:service:manage-backups`, because Schema Advisor creates a temporary service from your latest backup. Running it on the `source` service doesn't need these.
+- **A request address on the key's IP allow list**, if you've set one. Requests from other addresses get a `403`.
 
 | Calls | Permission |
 | --- | --- |
 | `GET` | `control-plane:service:view-schema-advisor` |
 | `POST` and `PATCH` | `control-plane:service:manage-schema-advisor` |
 
-The Organization Admin and Service Admin roles have both permissions. Service reader can only view.
-
-If you want to run [impact analysis](#run-impact-analysis) on an `ephemeral` service, the key also needs `control-plane:organization:create-service` and `control-plane:service:manage-backups`, because Schema Advisor creates a temporary service from your latest backup. Running it on the `source` service doesn't need these.
-
-Schema Advisor is an AI feature, so the endpoints return `403` if AI features are turned off for your organization. You don't need any separate permission for ClickHouse Assistant.
-
-If you've set an IP allow list on the key, it applies to these calls too, and a request from an address that isn't on the list gets a `403`.
-
 All requests go to `https://api.clickhouse.cloud` and use [HTTP Basic authentication](/cloud/manage/openapi) with your key ID as the username and the key secret as the password.
 Responses are wrapped in an envelope, and the data you care about is in `result`. When something goes wrong you'll get an `error` message instead, plus an `issues` list if a field in your request was invalid.
 Hold on to the `requestId` from any response you have questions about, since it helps support find your request.
 
-Each key can make 40 reads and 20 writes every 10 seconds. If you go over, you'll get a `429` with a `Retry-After` header telling you how long to wait. See [Rate limits](/cloud/manage/api/api-overview#rate-limits) for details.
-
 For every field on every endpoint, see the [Schema Advisor API reference](/products/cloud/api-reference/schema-advisor/schema-advisor-list-plans).
 
-## How a change moves {#how-a-change-moves}
+## How to make a schema change {#how-to-make-a-schema-change}
 
 ```mermaid
 flowchart TD
@@ -225,7 +219,7 @@ See [Update a Schema Advisor plan status](/products/cloud/api-reference/schema-a
 
 ## Run impact analysis {#run-impact-analysis}
 
-Impact analysis takes a sample of your table and replays your most frequent queries against it twice: once with the current schema and once with the recommended one.
+Impact analysis takes a sample of your table and replays your most frequent queries against two copies of it: one with the current schema and one with the recommended one.
 It's optional. If you already trust the plan you can skip straight to deploying, since a promotion doesn't require a completed benchmark.
 
 When you start a benchmark, choose where it runs with `target`:
