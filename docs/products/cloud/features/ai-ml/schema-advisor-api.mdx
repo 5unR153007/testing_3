@@ -184,16 +184,21 @@ Generating a plan takes a little while, so poll the plan until its status tells 
 
 ```shell
 while true; do
-  BODY=$(curl -sS --user "$KEY_ID:$KEY_SECRET" "$SA/plans/$PLAN_ID")
+  BODY=$(curl -sS --user "$KEY_ID:$KEY_SECRET" "$SA/plans/$PLAN_ID") || break
   STATUS=$(printf '%s' "$BODY" | jq -r '.result.status // empty')
   echo "${STATUS:-NO_STATUS}"
   case "$STATUS" in
-    ready|plan_waiting_for_approval|plan_failed|cancelled|dismissed) break ;;
+    ready|plan_waiting_for_approval|plan_failed|cancelled|dismissed)
+      printf '%s\n' "$BODY" | jq '.result | {status, title, errorMessage, errorCode, unresolvedIssues, support}'
+      break
+      ;;
+    "")
+      printf '%s\n' "$BODY"
+      break
+      ;;
   esac
   sleep 5
 done
-
-printf '%s' "$BODY" | jq '.result | {status, title, errorMessage, errorCode, unresolvedIssues, support}'
 ```
 
 | `status` | What to do |
@@ -205,7 +210,7 @@ printf '%s' "$BODY" | jq '.result | {status, title, errorMessage, errorCode, unr
 | `cancelled` | Plan generation was cancelled. Start a new plan. |
 | `dismissed` | Someone dismissed the plan, for example in the console. Start a new plan if you still want the change. |
 
-If the loop prints `NO_STATUS`, the response was an error rather than a plan. Print the whole body to see `error`, and `issues` if a field was invalid.
+If the loop prints `NO_STATUS`, the response was an error rather than a plan; the loop prints the full response body and stops so you can inspect `error`, and `issues` if a field was invalid.
 
 Once the plan is generated, `recommendedSchema` shows the proposed table definition.
 The `support` field tells you up front whether this plan can be benchmarked and deployed. If either is `false`, its `reasons` explain why, so you'll know before a later call fails.
@@ -255,20 +260,25 @@ RESP=$(curl -sS -X POST --user "$KEY_ID:$KEY_SECRET" \
   "$SA/plans/$PLAN_ID/benchmarks" \
   -d '{"target":"ephemeral"}')
 
-BENCHMARK_ID=$(printf '%s' "$RESP" | jq -r '.result.benchmarkId')
-echo "$BENCHMARK_ID"
+BENCHMARK_ID=$(printf '%s' "$RESP" | jq -r '.result.benchmarkId // empty')
+if [ -z "$BENCHMARK_ID" ]; then
+  printf '%s\n' "$RESP"
+else
+  echo "$BENCHMARK_ID"
+fi
 ```
 
 You'll get a `202` once the run has started. Then poll the benchmark until it finishes:
 
 ```shell
-while true; do
+while [ -n "$BENCHMARK_ID" ]; do
   BODY=$(curl -sS --user "$KEY_ID:$KEY_SECRET" \
-    "$SA/plans/$PLAN_ID/benchmarks/$BENCHMARK_ID")
+    "$SA/plans/$PLAN_ID/benchmarks/$BENCHMARK_ID") || break
   STATUS=$(printf '%s' "$BODY" | jq -r '.result.status // empty')
   echo "${STATUS:-NO_STATUS}"
   case "$STATUS" in
     completed|failed|cancelled) break ;;
+    "") printf '%s\n' "$BODY"; break ;;
   esac
   sleep 5
 done
@@ -373,11 +383,12 @@ If it fails, `materialization.error` has the most recent reason.
 
 ```shell
 while true; do
-  BODY=$(curl -sS --user "$KEY_ID:$KEY_SECRET" "$SA/plans/$PLAN_ID/finalization")
+  BODY=$(curl -sS --user "$KEY_ID:$KEY_SECRET" "$SA/plans/$PLAN_ID/finalization") || break
   STATUS=$(printf '%s' "$BODY" | jq -r '.result.materialization.status // empty')
   echo "${STATUS:-NO_STATUS}"
   case "$STATUS" in
     complete|failed) break ;;
+    "") printf '%s\n' "$BODY"; break ;;
   esac
   sleep 5
 done
